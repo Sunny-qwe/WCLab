@@ -151,4 +151,48 @@ NSString *const WCExptBackupSourceFile = @"source.txt";
     return all;
 }
 
+#pragma mark - 清除（恢复官方下发）
+
++ (BOOL)clearExperimentCacheInDirectory:(NSString *)dir
+                           deletedCount:(NSUInteger *)outCount
+                             diagnostic:(NSString **)diag {
+    // 官方下发的实验缓存，不含 chatmute（用户免打扰数据）。
+    NSArray<NSString *> *names = @[@"exptappkey.cache", @"exptappitem.cache",
+                                   @"exptkey.cache", @"exptitem.cache",
+                                   @"getExptInterval.lst", @"lastGetExptTime.lst"];
+    NSString *method = nil;
+    int64_t token = WCGrantAccess(dir, &method);
+    if (token < 0) {
+        if (diag) *diag = method ?: NSLocalizedString(@"Access failed", nil);
+        if (outCount) *outCount = 0;
+        return NO;
+    }
+
+    NSMutableString *log = [NSMutableString string];
+    NSUInteger deleted = 0;
+    BOOL ok = YES;
+    for (NSString *name in names) {
+        NSString *path = [dir stringByAppendingPathComponent:name];
+        struct stat info;
+        if (lstat(path.fileSystemRepresentation, &info) != 0) continue;   // 本来就没有，跳过
+        // 去掉 immutable，微信重建时才写得进去、权限才正常
+        if (info.st_flags & UF_IMMUTABLE) {
+            chflags(path.fileSystemRepresentation, info.st_flags & ~UF_IMMUTABLE);
+        }
+        int err = unlink(path.fileSystemRepresentation) == 0 ? 0 : errno;
+        if (err == 0 || err == ENOENT) {
+            deleted++;
+            [log appendFormat:NSLocalizedString(@"Deleted %@\n", nil), name];
+        } else {
+            ok = NO;
+            [log appendFormat:NSLocalizedString(@"Couldn't delete %@, errno=%d\n", nil), name, err];
+        }
+    }
+
+    WCReleaseAccess(token);
+    if (outCount) *outCount = deleted;
+    if (diag) *diag = log;
+    return ok;
+}
+
 @end

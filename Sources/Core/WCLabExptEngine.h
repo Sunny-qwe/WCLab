@@ -87,6 +87,10 @@ extern const uint32_t WCLabSyntheticExptIdBase;
 + (nullable NSString *)createManualBackupForDirectory:(NSString *)dir
                                                   log:(NSString * _Nullable * _Nullable)outLog;
 
+/// 恢复官方配置前的备份：把将要删除的 .cache 都存一份，缺的跳过。
+/// 返回 NO 表示有文件在但没备份成，调用方不要继续删。
++ (BOOL)backupBeforeResetForDirectory:(NSString *)dir log:(NSString *_Nullable *_Nullable)outLog;
+
 #pragma mark - 校验与诊断
 
 /// 校验单个 key 的两表映射与 MMExptItem 字段有效性。

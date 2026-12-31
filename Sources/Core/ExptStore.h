@@ -39,6 +39,13 @@ extern NSString *const WCExptBackupSourceFile;
 /// 从指定备份还原到 mmexpt 目录，只写回两个缓存文件。
 + (BOOL)restoreFromBackup:(NSString *)backupName toDirectory:(NSString *)dir diagnostic:(NSString *_Nullable *_Nullable)diag;
 
+/// 删除 mmexpt 下官方下发的实验缓存文件（exptapp*/expt*.cache 与 getExptInterval.lst /
+/// lastGetExptTime.lst）。删除前先去掉 UF_IMMUTABLE，确保微信重建时权限正常。
+/// 不碰 chatmute（用户的免打扰数据）。outCount 返回实际删掉的文件数。
++ (BOOL)clearExperimentCacheInDirectory:(NSString *)dir
+                           deletedCount:(NSUInteger *_Nullable)outCount
+                             diagnostic:(NSString *_Nullable *_Nullable)diag;
+
 @end
 
 NS_ASSUME_NONNULL_END

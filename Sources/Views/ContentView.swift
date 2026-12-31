@@ -31,6 +31,7 @@ struct ContentView: View {
     @State private var manualAccountPath = ""
     @State private var picker: PickerSheet?
     @State private var showsConfigManager = false
+    @State private var asksReset = false
     @AppStorage("wclab.guideShown") private var guideShown = false
     @ObservedObject private var starPrompt = StarPromptController.shared
 
@@ -271,6 +272,24 @@ struct ContentView: View {
                     }
                 }
                 .disabled(store.isBusy)
+            }
+
+            Section {
+                Button(role: .destructive) {
+                    asksReset = true
+                } label: {
+                    Label("Restore Official Config", systemImage: "arrow.counterclockwise")
+                }
+                .disabled(!store.sandboxReady || store.isBusy)
+                // 弹窗挂在按钮上，iOS 26 的气泡才指向它。
+                .alert("Restore Official Config?", isPresented: $asksReset) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Clear and Restore", role: .destructive) { store.resetToOfficial() }
+                } message: {
+                    Text("Deletes the official experiment cache in mmexpt (the original is backed up first) so WeChat re-fetches it from the server. Fully quit WeChat before doing this.")
+                }
+            } footer: {
+                Text("Use this if you changed experiments and WeChat broke. It only clears the experiment cache; chat-mute settings are kept. The server decides when to re-push, so it may not restore immediately.")
             }
 
             Section("Hot Update") {

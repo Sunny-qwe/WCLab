@@ -1208,6 +1208,64 @@ final class WCLabStore: ObservableObject {
         }
     }
 
+    /// 清除官方下发的实验缓存，让微信自己重新下发（用户把灰度改坏时用）。
+    /// 先解锁、删前自动备份；只删 mmexpt 的实验缓存，不碰 chatmute。
+    /// 注意：微信的同步游标存在它自己的 MMKV 里，这里不动，所以补回时机取决于微信——
+    /// 可能要等它下次到拉取间隔或版本/设备变化才全量重拉，不一定立刻恢复。
+    func resetToOfficial() {
+        let dirs = targetDirectories
+        guard !dirs.isEmpty else {
+            message = String(localized: "Find a WeChat account directory first.")
+            return
+        }
+        runTask(showsActivity: true) {
+            var accountsDone = 0
+            var totalDeleted = 0
+            var failure: String?
+            for dir in dirs {
+                // 删前先备份，删错了还能从「备份」里还原；没备份成的账号不删
+                var backupLog: NSString?
+                let backedUp = WCLabExptEngine.backupBeforeReset(forDirectory: dir, log: &backupLog)
+                if let line = backupLog as String?, !line.isEmpty {
+                    await MainActor.run { self.appendLog(line) }
+                }
+                guard backedUp else {
+                    if failure == nil { failure = backupLog as String? ?? String(localized: "Backup failed.") }
+                    continue
+                }
+                // 缓存已删，之前记的「原始快照」就对不上了，清掉
+                for key in self.defaults.dictionaryRepresentation().keys
+                where key.hasPrefix("wclab.orig.\(dir)|") {
+                    self.defaults.removeObject(forKey: key)
+                }
+                var count: UInt = 0
+                var diag: NSString?
+                let ok = WCExptStore.clearExperimentCache(inDirectory: dir, deletedCount: &count, diagnostic: &diag)
+                totalDeleted += Int(count)
+                if ok { accountsDone += 1 } else if failure == nil { failure = diag as String? }
+                if let line = diag as String?, !line.isEmpty {
+                    await MainActor.run { self.appendLog(line) }
+                }
+            }
+            if failure == nil {
+                await MainActor.run {
+                    self.appliedSource = "official"
+                    self.defaults.set(self.appliedSource, forKey: self.kAppliedSource)
+                }
+            }
+            if let dir = await MainActor.run(body: { self.displayDirectory }) {
+                await self.reloadActiveSnapshotAsync(dir: dir)
+            }
+            await MainActor.run {
+                self.refreshCacheLockState()
+                self.refreshBackups()
+                self.appendLog(String(localized: "Restore official: \(accountsDone)/\(dirs.count) accounts, \(totalDeleted) files deleted"))
+                self.message = failure
+                    ?? String(localized: "Cleared the experiment cache (\(totalDeleted) files). Fully quit WeChat, then reopen it so it re-fetches from the server. The original cache was backed up first.")
+            }
+        }
+    }
+
     func deleteBackup(_ backup: BackupItem) {
         try? FileManager.default.removeItem(atPath: backup.path)
         refreshBackups()

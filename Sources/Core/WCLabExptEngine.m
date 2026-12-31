@@ -7,9 +7,12 @@
 
 #import "WCLabExptEngine.h"
 #import "ExptStore.h"
+#import "WCSandbox.h"
 
 #include <stdint.h>
 #include <string.h>
+#include <errno.h>
+#include <sys/stat.h>
 
 const uint32_t WCLabSyntheticExptIdBase = 0x7F000001u;
 
@@ -428,7 +431,8 @@ static NSData *_Nullable WCPatchItemExptArgs(NSData *item, NSString *targetKey, 
 #pragma mark - 备份与安全落盘
 
 /// 备份目录里另存一份来源账号目录（WCExptBackupSourceFile），多账号时还原能写回原账号。
-static NSString *_Nullable WCLabBackupFiles(NSString *dir, NSData *keyData, NSData *itemData, NSMutableString *log) {
+/// 把 files（文件名 → 内容）写进一个新的备份文件夹，返回备份名；任何一个写失败都返回 nil。
+static NSString *_Nullable WCLabBackupFileMap(NSString *dir, NSDictionary<NSString *, NSData *> *files, NSMutableString *log) {
     NSString *root = [WCExptStore backupRoot];
     NSDateFormatter *fmt = [NSDateFormatter new];
     fmt.dateFormat = @"yyyyMMdd-HHmmss";
@@ -448,12 +452,12 @@ static NSString *_Nullable WCLabBackupFiles(NSString *dir, NSData *keyData, NSDa
         return nil;
     }
 
-    NSString *keyBackup = [folder stringByAppendingPathComponent:kKeyCacheName];
-    NSString *itemBackup = [folder stringByAppendingPathComponent:kItemCacheName];
-    if (![keyData writeToFile:keyBackup atomically:YES] ||
-        ![itemData writeToFile:itemBackup atomically:YES]) {
-        [log appendString:NSLocalizedString(@"Couldn't write the backup files\n", nil)];
-        return nil;
+    for (NSString *name in files) {
+        if (![files[name] writeToFile:[folder stringByAppendingPathComponent:name] atomically:YES]) {
+            [log appendString:NSLocalizedString(@"Couldn't write the backup files\n", nil)];
+            [fm removeItemAtPath:folder error:nil];
+            return nil;
+        }
     }
     [dir writeToFile:[folder stringByAppendingPathComponent:WCExptBackupSourceFile]
           atomically:YES encoding:NSUTF8StringEncoding error:nil];
@@ -467,6 +471,10 @@ static NSString *_Nullable WCLabBackupFiles(NSString *dir, NSData *keyData, NSDa
 
     [log appendFormat:NSLocalizedString(@"Backed up the original cache to Backups/%@\n", nil), stamp];
     return stamp;
+}
+
+static NSString *_Nullable WCLabBackupFiles(NSString *dir, NSData *keyData, NSData *itemData, NSMutableString *log) {
+    return WCLabBackupFileMap(dir, @{kKeyCacheName: keyData, kItemCacheName: itemData}, log);
 }
 
 static BOOL WCLabAtomicWritePair(NSString *dir,
@@ -1075,6 +1083,30 @@ static BOOL WCLabAtomicWritePair(NSString *dir,
     NSString *stamp = WCLabBackupFiles(dir, keyData, itemData, log);
     if (outLog) *outLog = log;
     return stamp;
+}
+
++ (BOOL)backupBeforeResetForDirectory:(NSString *)dir log:(NSString * _Nullable * _Nullable)outLog {
+    NSMutableString *log = [NSMutableString string];
+    NSMutableDictionary<NSString *, NSData *> *files = [NSMutableDictionary dictionary];
+    BOOL ok = YES;
+    int64_t token = WCGrantAccess(dir, nil);
+    for (NSString *name in @[kKeyCacheName, kItemCacheName, @"exptkey.cache", @"exptitem.cache"]) {
+        NSString *path = [dir stringByAppendingPathComponent:name];
+        struct stat info;
+        if (lstat(path.fileSystemRepresentation, &info) != 0 && errno == ENOENT) continue;
+        NSString *diag = nil;
+        NSData *data = [WCExptStore readFile:path diagnostic:&diag];
+        if (!data) {
+            [log appendFormat:@"%@ %@: %@\n", NSLocalizedString(@"Backup failed.", nil), name, diag ?: @""];
+            ok = NO;
+            break;
+        }
+        files[name] = data;
+    }
+    if (token >= 0) WCReleaseAccess(token);
+    if (ok && files.count) ok = WCLabBackupFileMap(dir, files, log) != nil;
+    if (outLog) *outLog = log;
+    return ok;
 }
 
 #pragma mark - 校验与诊断
